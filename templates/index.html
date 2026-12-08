@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Калькулятор булевой алгебры</title>
+<style>
+  :root {
+  --mono: "Cascadia Mono", Consolas, "Segoe UI Symbol", monospace;
+}
+.op {
+  font-family: "Segoe UI Symbol", "Cambria Math", sans-serif;
+}
+  body { font-family: system-ui, sans-serif; max-width: 980px; margin: 2rem auto; padding: 0 1rem; background:#f5f6f8; color:#222; }
+  h1 { font-size: 1.6rem; }
+  h2 { font-size: 1.15rem; margin: .2rem 0 .6rem; }
+  .card { background:#fff; border:1px solid #dde; border-radius:10px; padding:1rem 1.2rem; margin:1rem 0; }
+  input[type=text] { width:100%; font-size:1.15rem; padding:.55rem .7rem; box-sizing:border-box; font-family: var(--mono); }
+  button { padding:.45rem .9rem; font-size:1rem; border-radius:6px; border:1px solid #888; background:#eef; cursor:pointer; margin:.3rem .3rem .3rem 0; }
+  .sym button { min-width:2.4rem; background:#fff; font-family: var(--mono); }
+  table { border-collapse: collapse; margin:.5rem 0; }
+  th, td { border:1px solid #bbb; padding:.3rem .75rem; text-align:center; font-family: var(--mono); }
+  th { background:#f0f2f6; }
+  .err { color:#b00020; font-weight:600; }
+  .ok { color:#0a7d28; font-weight:600; }
+  .step { padding:.35rem 0; border-bottom:1px dashed #e3e3e3; }
+  .rule { color:#666; font-size:.9rem; }
+  pre { background:#f7f7f9; padding:.6rem; border-radius:6px; overflow:auto; font-family: var(--mono); }
+  code { font-family: var(--mono); font-size:1.05rem; }
+  label { user-select:none; }
+</style>
+</head>
+<body>
+<h1>Калькулятор булевой алгебры</h1>
+
+<div class="card">
+  <label for="expr"><b>Выражение</b></label>
+  <input type="text" id="expr" value="(A &amp; B) | !C" placeholder="Например: (A &amp; B) | !C  или  ¬(A ∧ B) ∨ C">
+  <div class="sym">
+    <button onclick="insert('¬')">¬</button>
+    <button onclick="insert('∧')">∧</button>
+    <button onclick="insert('∨')">∨</button>
+    <button onclick="insert('⊕')">⊕</button>
+    <button onclick="insert('→')">→</button>
+    <button onclick="insert('↔')">↔</button>
+    <button onclick="insert('(')">(</button>
+    <button onclick="insert(')')">)</button>
+    <button onclick="insert('0')">0</button>
+    <button onclick="insert('1')">1</button>
+  </div>
+  <p>Синтаксис: <code>¬ ! ~ NOT</code>, <code>∧ &amp; * AND</code>, <code>∨ | + OR</code>,
+     <code>⊕ ^ XOR</code>, <code>→ -&gt;</code>, <code>↔ &lt;-&gt;</code>. Приоритет: ¬ &gt; ∧ &gt; ⊕ &gt; ∨ &gt; → &gt; ↔.</p>
+  <label><input type="checkbox" id="learning" checked> Режим обучения (подробные шаги)</label><br>
+  <button onclick="analyze()">Анализировать</button>
+</div>
+
+<div class="card">
+  <label for="expr2"><b>Второе выражение (для проверки эквивалентности)</b></label>
+  <input type="text" id="expr2" value="!A | !B | C">
+  <button onclick="checkEq()">Проверить эквивалентность</button>
+</div>
+
+<div id="out"></div>
+
+<script>
+
+  const OPS = new Set(['¬', '∧', '∨', '⊕', '→', '↔']);
+
+function ops(text) {
+  const out = [];
+  let buf = '';
+  for (const ch of String(text)) {
+    if (OPS.has(ch)) {
+      if (buf) { out.push(buf); buf = ''; }
+      out.push(el('span', {className: 'op', textContent: ch}));
+    } else {
+      buf += ch;
+    }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+const $ = (id) => document.getElementById(id);
+
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  e.append(...children);
+  return e;
+}
+function section(title, ...content) {
+  return el('div', {className: 'card'}, el('h2', {textContent: title}), ...content);
+}
+
+function showOut(...nodes) { $('out').replaceChildren(...nodes); }
+function showError(msg) { showOut(el('div', {className: 'card err', textContent: msg})); }
+
+function insert(s) {
+  const inp = $('expr');
+  const a = inp.selectionStart, b = inp.selectionEnd;
+  inp.value = inp.value.slice(0, a) + s + inp.value.slice(b);
+  inp.focus();
+  inp.setSelectionRange(a + s.length, a + s.length);
+}
+
+async function post(url, body) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || 'Ошибка сервера');
+  return data;
+}
+
+async function analyze() {
+  try {
+    const d = await post('/api/analyze', {expr: $('expr').value, learning: $('learning').checked});
+    renderAnalysis(d);
+  } catch (e) { showError(e.message); }
+}
+
+function table(headers, rows) {
+  const t = el('table');
+  t.append(el('tr', {}, ...headers.map(h => el('th', {textContent: h}))));
+  for (const r of rows) t.append(el('tr', {}, ...r.map(v => el('td', {}, ...ops(v)))));
+  return t;
+}
+
+function kv(label, value) {
+  return el('p', {}, el('b', {textContent: label + ': '}), el('code', {}, ...ops(value)));
+}
+
+function stepsBlock(steps) {
+  return el('div', {}, ...steps.map((s, i) => el('div', {className: 'step'},
+    el('code', {}, ...ops(`${i}. ${s.expr}`)),
+    el('div', {className: 'rule', textContent: s.title}))));
+}
+
+function renderAnalysis(d) {
+  const blocks = [];
+  blocks.push(section('Запись выражения',
+    kv('Нормальная запись', d.input),
+    kv('Переменные', d.variables.join(', ') || '—')));
+
+  blocks.push(section('Таблица истинности',
+    table([...d.variables, 'F'], d.table.map(r => [...r.values, r.result]))));
+
+  blocks.push(section('Нормальные формы',
+    kv('СДНФ (совершенная ДНФ)', d.sdnf),
+    kv('СКНФ (совершенная КНФ)', d.sknf),
+    kv('МДНФ (минимальная ДНФ)', d.mdnf),
+    kv('МКНФ (минимальная КНФ)', d.mcnf)));
+
+  blocks.push(section('Упрощение по законам алгебры',
+    kv('Результат', d.simplified),
+    el('p', {
+      className: d.verified ? 'ok' : 'err',
+      textContent: d.verified ? '✔ Результат эквивалентен исходному' : '✘ Ошибка упрощения!',
+    })));
+
+   if (d.simplify_steps) {
+    blocks.push(section('Шаги упрощения', stepsBlock(d.simplify_steps)));
+    blocks.push(section('Дерево разбора', el('pre', {}, ...ops(d.tree))));
+  }
+  showOut(...blocks);
+}
+
+async function checkEq() {
+  try {
+    const d = await post('/api/equivalence', {expr1: $('expr').value, expr2: $('expr2').value});
+    const head = el('p', {
+      className: d.equivalent ? 'ok' : 'err',
+      textContent: d.equivalent ? '✔ Выражения эквивалентны' : '✘ Выражения не эквивалентны',
+    });
+    const rows = d.table.map(r => [...r.values, r.a, r.b]);
+    const blocks = [section('Эквивалентность',
+      head, kv('E1', d.expr1), kv('E2', d.expr2),
+      table([...d.variables, 'E1', 'E2'], rows))];
+
+    if (!d.equivalent) {
+      const c = d.counterexample;
+      const env = Object.entries(c.env).map(([k, v]) => `${k}=${v}`).join(', ');
+      blocks.push(section('Контрпример',
+        el('p', {textContent: `${env}:  E1 = ${c.a},  E2 = ${c.b}`})));
+    }
+    showOut(...blocks);
+  } catch (e) { showError(e.message); }
+}
+
+$('expr').addEventListener('keydown', e => { if (e.key === 'Enter') analyze(); });
+</script>
+</body>
+</html>
