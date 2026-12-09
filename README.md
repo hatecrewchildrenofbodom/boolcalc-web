@@ -5,7 +5,7 @@
 ```git clone https://github.com/hatecrewchildrenofbodom/boolcalc-web```  
 После скачивания репозитория необходимо установить необходимые библиотеки:  
 ```pip install flask pytest```  
-## Запуск  
+## 🚀 Запуск  
 В корне проекта:  
 ```python app.py```  
 Запуск тестов:  
